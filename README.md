@@ -3,7 +3,7 @@
 A command-line budget manager. It records income and expenses in a CSV file, checks
 every row, and uses pandas to summarise the valid ones per currency, month and category.
 
-Reviewed version: commit `a1ad60c`
+Reviewed version: commit `3f281d8`
 
 ## Setup
 Needs uv (https://docs.astral.sh/uv/). It installs Python 3.14 and pandas.
