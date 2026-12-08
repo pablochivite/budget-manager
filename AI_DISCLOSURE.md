@@ -15,28 +15,33 @@ recording the decisions and their trade-offs.
 **What I decided:** how to treat duplicate ids. I compared three options and chose to leave
 out every row that shares an id. The AI made the other decisions in DECISIONS.md.
 
-**What I personally wrote or changed:** TODO (Pablo)
+**What I personally wrote or changed:** I did not write the code. I chose how to treat
+duplicates and went through practically all the functions.
 
 ### Two examples of AI output that I checked
-TODO (Pablo): run both, fill in the actual result and any correction, then delete this line.
-
 1. Category share with a filter
    - Input: `uv run budget --file data/sample_transactions.csv summary --month 2026-10 --category food`
    - Expected, by hand: EUR food is 72.30 + 57.70 + 44.00 = 174.00; October EUR expenses
      are 1020.00; 100 * 174 / 1020 = 17.06%
-   - Actual: TODO
-   - Correction: TODO
+   - Actual: EUR food, spent 174.00, total_expenses 1020.00, share_pct 17.06
+   - Correction: none needed, it matched
 2. Duplicate id
    - Input: `uv run budget --file data/sample_invalid.csv summary`
    - Expected: rows 3 and 4 (both T002) are reported and neither the 10.00 nor the 20.00
      is counted, so EUR expenses are 5.00
-   - Actual: TODO
-   - Correction: TODO
+   - Actual: rows 3 and 4 reported as duplicate id 'T002' and skipped; EUR expenses 5.00
+   - Correction: none needed, it matched
 
 ### How it works, in my own words
-- Monthly grouping: TODO (Pablo)
-- Category percentage: TODO (Pablo)
-- Invalid rows: TODO (Pablo)
+- Monthly grouping: income and expenses are added up by currency and by month. The month
+  includes the year, because otherwise the same month of different years would be added
+  together, and that would be wrong.
+- Category percentage: it is divided by the expenses. What must be greater than 0 is each
+  amount: both income and expenses are written as positive numbers, and the kind says
+  whether the cash comes in or goes out. If the expenses are 0, the percentage is N/A.
+- Invalid rows: `split_rows` separates the valid rows from the invalid ones, which get a
+  column with the reason. For duplicates, it takes the rows that have an id and whose id is
+  repeated in another row, and puts them in `repeated` with their reason.
 
 ## Release 1
 
