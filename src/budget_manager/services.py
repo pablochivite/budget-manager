@@ -1,12 +1,19 @@
-"""The budget logic: add, filter, summarize, undo. Data in, data out: no input(), no files."""
+"""Changing the list of transactions: add and undo. Data in, data out: no files."""
+
+import pandas as pd
 
 from budget_manager.models import Transaction
 from budget_manager.validation import make_transaction
 
 
+def from_table(valid: pd.DataFrame) -> list[Transaction]:
+    """Turn the valid rows of a file into transactions."""
+    return [make_transaction(row) for row in valid.to_dict("records")]
+
+
 def next_id(transactions: list[Transaction]) -> str:
     """T001, T002, ... one more than the highest id so far."""
-    numbers = [int(t.id[1:]) for t in transactions if t.id[1:].isdigit()]
+    numbers = [int(t.id[1:]) for t in transactions if t.id[1:].isdecimal()]
     return f"T{max(numbers, default=0) + 1:03d}"
 
 
@@ -28,34 +35,6 @@ def add(
         "currency": currency,
     }
     return [*transactions, make_transaction(row)]
-
-
-def filter_by(
-    transactions: list[Transaction], kind: str | None = None, category: str | None = None
-) -> list[Transaction]:
-    """Only the transactions that match the given kind and/or category."""
-    return [
-        t
-        for t in transactions
-        if (kind is None or t.kind == kind) and (category is None or t.category == category)
-    ]
-
-
-def summarize(transactions: list[Transaction]) -> dict:
-    """Totals: income, expenses, balance, and expenses per category (largest first)."""
-    income = sum(t.amount for t in transactions if t.kind == "income")
-    expenses = sum(t.amount for t in transactions if t.kind == "expense")
-    by_category: dict[str, float] = {}
-    for t in transactions:
-        if t.kind == "expense":
-            by_category[t.category] = by_category.get(t.category, 0) + t.amount
-    ordered = dict(sorted(by_category.items(), key=lambda item: item[1], reverse=True))
-    return {
-        "income": round(income, 2),
-        "expenses": round(expenses, 2),
-        "balance": round(income - expenses, 2),
-        "by_category": {c: round(v, 2) for c, v in ordered.items()},
-    }
 
 
 def undo_last(transactions: list[Transaction]) -> tuple[list[Transaction], Transaction]:

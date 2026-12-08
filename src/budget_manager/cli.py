@@ -1,14 +1,25 @@
-"""The command line: read the arguments, call storage and services, print. No rules here."""
+"""The command line: read the arguments, call the other modules, print. No rules here."""
 
 import argparse
 import sys
 from datetime import date
 from pathlib import Path
 
-from budget_manager import services, storage
-from budget_manager.models import CATEGORIES, KINDS
+import pandas as pd
+
+from budget_manager import analysis, services, storage
+from budget_manager.models import CATEGORIES, CURRENCIES, KINDS
+from budget_manager.validation import check_month
 
 DEFAULT_FILE = Path("data/transactions.csv")
+DEFAULT_OUT_DIR = Path("reports")
+
+
+def month_argument(text: str) -> str:
+    try:
+        return check_month(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
 
 
 def make_parser() -> argparse.ArgumentParser:
@@ -21,56 +32,124 @@ def make_parser() -> argparse.ArgumentParser:
     add.add_argument("--kind", default="expense", help=f"one of: {', '.join(KINDS)}")
     add.add_argument("--category", required=True, help=f"one of: {', '.join(CATEGORIES)}")
     add.add_argument("--date", default=date.today().isoformat(), help="YYYY-MM-DD (default: today)")
+    add.add_argument("--currency", default="EUR", help=f"one of: {', '.join(CURRENCIES)}")
+
+    commands.add_parser("undo", help="remove the last transaction from the file")
 
     show = commands.add_parser("list", help="show transactions")
-    show.add_argument("--kind")
-    show.add_argument("--category")
+    show.add_argument("--kind", choices=KINDS)
+    summary = commands.add_parser("summary", help="overview, monthly summary and category ranking")
+    for command in (show, summary):
+        command.add_argument("--month", type=month_argument, help="only this month, as YYYY-MM")
+        command.add_argument("--category", choices=CATEGORIES)
 
-    commands.add_parser("summary", help="income, expenses, balance and spending per category")
-    commands.add_parser("undo", help="remove the last transaction from the file")
+    export = commands.add_parser("export", help="save the monthly summary and ranking as CSV")
+    export.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="default: reports")
     return parser
 
 
-def print_table(transactions) -> None:
-    for t in transactions:
-        print(f"{t.id}  {t.date}  {t.kind:<7}  {t.category:<13} {t.amount:>9.2f} {t.currency}")
+def load(path: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Load the file and print one warning per invalid row."""
+    valid, invalid = storage.load(path)
+    for number, reason in invalid["reason"].items():
+        print(f"warning: {path}: Row {number}: {reason} (row skipped)", file=sys.stderr)
+    return valid, invalid
 
 
-def print_summary(result: dict) -> None:
-    print(f"Income    {result['income']:>10.2f}")
-    print(f"Expenses  {result['expenses']:>10.2f}")
-    print(f"Balance   {result['balance']:>10.2f}")
-    for category, total in result["by_category"].items():
-        print(f"  {category:<13} {total:>10.2f}")
+def change_file(args: argparse.Namespace) -> None:
+    """add and undo: the commands that write to the transaction file."""
+    transactions = []
+    if args.command == "undo" or args.file.exists():  # the first add creates the file
+        valid, invalid = load(args.file)
+        if len(invalid):
+            # Saving would rewrite the file without the skipped rows and lose them.
+            raise ValueError(
+                f"{args.file} has {len(invalid)} invalid rows; fix them first (nothing saved)"
+            )
+        transactions = services.from_table(valid)
+
+    if args.command == "add":
+        transactions = services.add(
+            transactions, args.amount, args.kind, args.category, args.date, args.currency
+        )
+        message = f"Added {transactions[-1].id}"
+    else:
+        transactions, removed = services.undo_last(transactions)
+        message = f"Removed {removed.id}"
+    storage.save(args.file, transactions)
+    print(message)
+
+
+def analyse_file(args: argparse.Namespace) -> None:
+    """list, summary and export: the commands that only read the transaction file."""
+    valid, invalid = load(args.file)
+    if valid.empty:
+        raise ValueError(f"{args.file} has no valid transactions to analyse")
+    table = analysis.prepare(valid)
+
+    if args.command == "export":
+        reports = {
+            "monthly_summary": analysis.monthly_summary(table),
+            "category_ranking": analysis.category_ranking(table),
+        }
+        for path in storage.write_reports(args.file, args.out_dir, reports):
+            print(f"Wrote {path}")
+        return
+
+    if args.command == "summary":
+        print(f"{len(valid)} valid transactions, {len(invalid)} invalid rows left out")
+        print_summary(table, args.month, args.category)
+    else:
+        print_transactions(analysis.filter_rows(table, args.month, args.category, args.kind))
+
+
+def print_transactions(table: pd.DataFrame) -> None:
+    if table.empty:
+        print("No transactions match the filter.")
+    for t in table.itertuples():
+        print(
+            f"{t.id}  {t.date:%Y-%m-%d}  {t.kind:<7}  {t.category:<13} {t.amount:>9.2f} {t.currency}"
+        )
+
+
+def print_summary(table: pd.DataFrame, month: str | None, category: str | None) -> None:
+    in_month = analysis.filter_rows(table, month)
+    selected = analysis.filter_rows(in_month, category=category)
+    if selected.empty:
+        print("No transactions match the filter.")
+        return
+
+    # Rank before filtering by category, so the whole is still every expense of the period.
+    # Filtering first would always give 100%.
+    ranking = analysis.category_ranking(in_month)
+    if category:
+        ranking = ranking[ranking["category"].eq(category) | ranking["total_expenses"].eq(0)]
+
+    print_table("Overview", analysis.overview(selected))
+    print_table("Monthly summary", analysis.monthly_summary(selected))
+    print_table("Expense ranking", ranking)
+    print(
+        "share_pct = 100 * spent / total_expenses, where total_expenses is every expense\n"
+        f"in the same currency ({month or 'all months'}, all categories)."
+    )
+
+
+def print_table(title: str, table: pd.DataFrame) -> None:
+    print(f"\n{title}")
+    if table.empty:
+        print("(no expenses)")
+    else:
+        print(table.to_string(index=False, float_format="{:.2f}".format, na_rep="N/A"))
 
 
 def main() -> None:
     args = make_parser().parse_args()
-    transactions, errors = storage.load(args.file)
-    for message in errors:
-        print(f"warning: {args.file}: {message} (row skipped)", file=sys.stderr)
-
     try:
-        if args.command in ("add", "undo") and errors:
-            # Saving would rewrite the file without the skipped rows and lose them.
-            raise ValueError(
-                f"{args.file} has {len(errors)} invalid rows; fix them first (nothing saved)"
-            )
-        if args.command == "add":
-            transactions = services.add(
-                transactions, args.amount, args.kind, args.category, args.date
-            )
-            storage.save(args.file, transactions)
-            print(f"Added {transactions[-1].id}")
-        elif args.command == "list":
-            print_table(services.filter_by(transactions, args.kind, args.category))
-        elif args.command == "summary":
-            print_summary(services.summarize(transactions))
-        elif args.command == "undo":
-            transactions, removed = services.undo_last(transactions)
-            storage.save(args.file, transactions)
-            print(f"Removed {removed.id}")
-    except ValueError as error:
+        if args.command in ("add", "undo"):
+            change_file(args)
+        else:
+            analyse_file(args)
+    except (ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         sys.exit(2)
 

@@ -1,15 +1,23 @@
 # Design rationale
 
-All validation rules live in one module, `validation.py`, and every transaction
-is built by one function, `make_transaction`. That same function checks a value
-typed in the terminal (`add`) and a row read from the CSV file (`load`), so a
-rule such as "amount must be a finite number greater than 0" cannot be enforced
-on one path and forgotten on the other. Unknown values are rejected, never
-guessed, and each error names the field and the row, for example
-`Row 5: amount must be > 0, got -12.00`. The other modules keep to one job each:
-`cli.py` reads arguments and prints, `services.py` holds the budget logic with no
-files or input, and `storage.py` only reads and writes the CSV, so each part can
-be tested on its own. One edge case changed the design: loading skips invalid
-rows, but saving rewrites the whole file, so an `add` on a file with bad rows
-would silently delete them. `add` and `undo` therefore refuse to write until the
-file is fixed, because the file on disk must always hold the true data.
+**Cleaning decision: duplicate ids.** When several rows share an id, all of them are left
+out of the analysis and reported with their row numbers. Keeping the first would let the
+order of the file decide, and keeping them all could count one payment twice. The cost is
+that a real expense is missing from the totals until the file is corrected, so the warning
+names every row involved.
+
+**Architectural choice: one set of rules, with pandas around it.** `validation.py` checks a
+typed transaction (`add`) and every row of a file with the same functions, so the two paths
+cannot disagree. pandas reads the file, finds duplicates and does all the calculations. The
+cost is that rows are checked one by one, which is slower than column operations but
+irrelevant for a personal budget.
+
+| Module | Job |
+|---|---|
+| `storage.py` | read and write CSV files |
+| `validation.py` | decide which rows are valid, and why not |
+| `analysis.py` | calculate with DataFrames |
+| `services.py` | add and undo |
+| `cli.py` | read arguments and print |
+
+The other decisions and their trade-offs are in [DECISIONS.md](DECISIONS.md).

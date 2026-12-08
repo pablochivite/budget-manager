@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 KINDS = ("expense", "income")
 CATEGORIES = ("food", "transport", "entertainment", "housing", "salary", "other")
-CURRENCIES = ("EUR",)
+CURRENCIES = ("EUR", "USD", "GBP")
 FIELDS: tuple[str, ...] = ("id", "date", "kind", "category", "amount", "currency")
 
 
@@ -17,4 +17,4 @@ class Transaction:
     kind: str  # "expense" or "income"
     category: str  # one of CATEGORIES
     amount: float  # always > 0
-    currency: str  # "EUR"
+    currency: str  # one of CURRENCIES

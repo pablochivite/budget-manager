@@ -7,7 +7,9 @@ authors = [
     { name = "pablochivite", email = "252613341+pablochivite@users.noreply.github.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "pandas>=3.1.2",
+]
 
 [project.scripts]
 budget = "budget_manager.cli:main"
